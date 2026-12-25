@@ -62,14 +62,25 @@ Write-Host "[3/4] Copying $SrcExe -> $DestExe..." -ForegroundColor Cyan
 Copy-Item -Path $SrcExe -Destination $DestExe -Force
 
 Write-Host "[4/4] Starting $DestExe..." -ForegroundColor Cyan
-$launchArgs = @()
-if ($Try) {
-    $launchArgs += "--try"
+$cmdLine = if ($Try) { "`"$DestExe`" --try" } else { "`"$DestExe`"" }
+$launched = $false
+try {
+    $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine      = $cmdLine
+        CurrentDirectory = $DestDir
+    }
+    if ($res.ReturnValue -eq 0) {
+        $launched = $true
+    }
+} catch {
+    # Fallback below
 }
-if ($launchArgs.Count -gt 0) {
-    Start-Process -FilePath $DestExe -ArgumentList $launchArgs -WorkingDirectory $DestDir
-} else {
-    Start-Process -FilePath $DestExe -WorkingDirectory $DestDir
+if (-not $launched) {
+    if ($Try) {
+        Start-Process -FilePath $DestExe -ArgumentList "--try" -WorkingDirectory $DestDir
+    } else {
+        Start-Process -FilePath $DestExe -WorkingDirectory $DestDir
+    }
 }
 
 Start-Sleep -Milliseconds 800
