@@ -21,10 +21,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Windows(id) => {
             let n = windows(st, id).len().max(1);
             let cols = n.min(4) as f32;
-            (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
+            ((cols * 236.0 + 20.0).max(256.0), (38.0 + n.div_ceil(4) as f32 * 176.0 + 20.0).min(max))
         }
         What::Widget(i) => match i {
-            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0 + 42.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -72,11 +72,17 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let s = &st.stats;
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(8.0);
+            ui.button(foot, Some(g::SPEED), tr("Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
             big(ui, &mut a, v, tr("in use"));
             top(ui, a, true);
         }
         Island::Cpu => {
             title(ui, &mut a, tr("Processor"), "");
+            let foot = a.cut_bottom(34.0);
+            a.cut_bottom(8.0);
+            ui.button(foot, Some(g::SPEED), tr("Task Manager"), Kind::Normal, Act::Url("taskmgr.exe".into()));
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);
@@ -458,12 +464,30 @@ fn screen(ui: &mut Ui, mut a: Rect) {
     }
 }
 
-/// All windows of one app, as live pictures.
+/// All windows of one app, as live pictures, with a header for quick stack actions.
 fn app_windows(ui: &mut Ui, id: &str) {
     let (st, c) = (ui.st, ui.c);
     let list = windows(st, id);
+    let a = ui.p.area();
+    let mut head = rect(a.x + 14.0, a.y + 10.0, a.w - 28.0, 28.0);
+    if list.len() > 1 {
+        let btn = head.cut_right(28.0).center(26.0, 26.0);
+        ui.icon_button(btn, g::CLOSE, tr("Close all windows"), Act::CloseApp(id.to_string())).tip = Some(tr("Close all windows").into());
+        head.cut_right(4.0);
+    }
+    if !id.starts_with("steam:") {
+        let btn = head.cut_right(28.0).center(26.0, 26.0);
+        ui.icon_button(btn, g::ADD, tr("New window"), Act::NewWindow(id.to_string())).tip = Some(tr("New window").into());
+        head.cut_right(6.0);
+    }
+    let key = st.cfg.bar.icons.get(id).map_or(id, |s| s.as_str());
+    ui.picture(&IconRef::App(key.into()), head.cut_left(22.0).center(20.0, 20.0));
+    head.cut_left(8.0);
+    let count_str = plural(list.len() as u64, "window", "windows", ["okno", "okna", "okien"]);
+    ui.text(&format!("{} · {count_str}", st.app_name(id)), head, 13.0, 600, c.text);
+    ui.p.fill(rect(a.x + 14.0, a.y + 42.0, a.w - 28.0, 1.0), 0.0, c.line);
     for (n, w) in list.iter().enumerate() {
-        let r = rect(13.0 + (n % 4) as f32 * 236.0, 13.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
+        let r = rect(13.0 + (n % 4) as f32 * 236.0, 51.0 + (n / 4) as f32 * 176.0, PREVIEW.0, PREVIEW.1);
         let on = w.hwnd == st.active;
         if on {
             ui.p.fill(r, 15.0, c.accent.alpha(0.18));

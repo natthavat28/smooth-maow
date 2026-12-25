@@ -67,7 +67,12 @@ pub enum Menu {
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
-    Tray(u32),
+    Tray {
+        pid: u32,
+        key: String,
+    },
+    /// Available keyboard input languages to switch to.
+    Language,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,6 +207,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    TrayPin(String),
+    Language(isize),
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -379,6 +386,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    pub lang: Option<os::lang::InputLang>,
+    pub langs: Vec<os::lang::InputLang>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -461,6 +470,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            lang: None,
+            langs: vec![],
             weather: None,
             towns: vec![],
             events: vec![],

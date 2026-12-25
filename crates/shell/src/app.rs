@@ -80,6 +80,8 @@ pub enum Tick {
     Trim,
     /// The second click of a double click on a tray icon did not come.
     TrayClick,
+    /// Check whether the foreground window's keyboard input language changed.
+    Lang,
 }
 
 /// After this many failures the taskbar comes back while we keep trying.
@@ -308,8 +310,9 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        a.refresh_lang();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look, Tick::Lang] {
             a.at(t, now);
         }
         a.arrived();
@@ -551,6 +554,12 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
+            Tick::Lang => {
+                if self.st.cfg.bar.language {
+                    self.refresh_lang();
+                    self.after(Tick::Lang, 400);
+                }
+            }
             Tick::Cover => taskbar::cover(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
@@ -740,6 +749,9 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
+        if self.st.cfg.bar.language {
+            self.refresh_lang();
+        }
             for s in &self.screens {
                 s.raise();
             }
@@ -1259,6 +1271,9 @@ impl App {
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
+        if self.st.cfg.bar.language {
+            self.refresh_lang();
+        }
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
                 self.pass_to(h);
@@ -1641,6 +1656,18 @@ impl App {
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
+    fn refresh_lang(&mut self) {
+        let fg = wins::foreground();
+        let ours = fg == self.host || self.screens.iter().any(|s| s.input == fg || s.show == fg);
+        let target = if !ours && fg != 0 { fg } else { self.st.active };
+        let list = os::lang::list();
+        let cur = os::lang::current(target);
+        if list != self.st.langs || cur != self.st.lang {
+            self.st.langs = list;
+            self.st.lang = cur;
+            self.dirty |= topic::LANG;
+        }
+    }
     fn tray(&mut self, e: tray::Event) {
         match e {
             tray::Event::Icons(v) => {
@@ -1834,6 +1861,18 @@ impl App {
             if let Some(p) = open {
                 self.open(p.what, Some(p.monitor), None);
             }
+        }
+        if was.bar.language != now.bar.language {
+            if now.bar.language {
+                self.refresh_lang();
+                self.after(Tick::Lang, 400);
+            } else {
+                self.cancel(Tick::Lang);
+            }
+            self.dirty |= topic::LANG;
+        }
+        if was.bar.tray_pins != now.bar.tray_pins {
+            self.dirty |= topic::TRAY;
         }
         let g = |c: &Config| {
             let g = &c.general;

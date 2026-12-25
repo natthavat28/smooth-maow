@@ -108,7 +108,25 @@ fn items(st: &State, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
-        Menu::Tray(pid) => vec![bad(g::STOP, tr("End task"), Act::EndProcess(*pid))],
+        Menu::Language => {
+            let cur = st.lang.as_ref().map(|l| l.hkl);
+            st.langs
+                .iter()
+                .map(|l| {
+                    let gl = if cur == Some(l.hkl) { g::CHECK } else { g::KEYBOARD };
+                    i(gl, &format!("{}  {}", l.code, l.name), Act::Language(l.hkl))
+                })
+                .collect()
+        }
+        Menu::Tray { pid, key } => {
+            let pinned = st.cfg.bar.tray_pins.contains(key);
+            let mut v = vec![i(if pinned { g::UNPIN } else { g::PIN }, if pinned { tr("Unpin from the bar") } else { tr("Pin to the bar") }, Act::TrayPin(key.clone()))];
+            if !smooth_platform::wins::is_shell(*pid) {
+                v.push(None);
+                v.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
+            }
+            v
+        }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![

@@ -55,7 +55,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id),
+            Act::App(id) => self.app(&id, Some(at)),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -202,7 +202,7 @@ impl App {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
                 self.dismiss(id);
                 if let Some(n) = note.filter(|n| !n.aumid.is_empty()) {
-                    self.app(&self.st.sender(&n));
+                    self.app(&self.st.sender(&n), None);
                     self.close(false);
                 }
             }
@@ -318,6 +318,22 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::TrayPin(key) => self.set(|c| {
+                if let Some(pos) = c.bar.tray_pins.iter().position(|k| k == &key) {
+                    c.bar.tray_pins.remove(pos);
+                } else {
+                    c.bar.tray_pins.push(key.clone());
+                }
+            }),
+            Act::Language(hkl) => {
+                let target = if self.st.active != 0 { self.st.active } else { self.before() };
+                smooth_platform::lang::switch(target, hkl);
+                if let Some(l) = self.st.langs.iter().find(|l| l.hkl == hkl).cloned() {
+                    self.st.lang = Some(l);
+                    self.dirty |= topic::LANG;
+                }
+                self.after(Tick::Lang, 120);
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -401,14 +417,25 @@ impl App {
     fn windows_of(&self, id: &str) -> Vec<isize> {
         self.st.tasks.iter().find(|t| t.id == id).map(|t| t.windows.clone()).unwrap_or_default()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str) {
+    /// A click on an app: start it, bring it forward, put it away, open its stack preview, or go to its next window.
+    fn app(&mut self, id: &str, at: Option<At>) {
         let w = self.windows_of(id);
         let front = w.iter().position(|h| *h == self.st.active);
         let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
+        if w.len() > 1 && self.st.cfg.bar.stack_click == smooth_core::config::StackClick::Preview {
+            if let Some(at) = at.filter(|a| a.slot == Slot::Bar(smooth_core::config::Island::Apps)) {
+                let what = What::Windows(id.to_string());
+                if self.is_open(&what, at.monitor) && !self.soft {
+                    self.close(true);
+                } else {
+                    self.open(what, Some(at.monitor), Some(at.from));
+                }
+                return;
+            }
+        }
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
                 self.close(false);

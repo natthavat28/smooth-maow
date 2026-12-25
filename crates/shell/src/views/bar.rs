@@ -276,12 +276,54 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if st.cfg.bar.language && !st.langs.is_empty() {
+                let cur = st.lang.as_ref().or(st.langs.first()).unwrap();
+                let next_hkl = st
+                    .langs
+                    .iter()
+                    .position(|l| l.hkl == cur.hkl)
+                    .map(|idx| st.langs[(idx + 1) % st.langs.len()].hkl)
+                    .unwrap_or(cur.hkl);
+                let from = f.x;
+                f.gap(7.0);
+                f.sized(&cur.code, "ENG", 12.5, 600, c.text);
+                f.gap(7.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, &cur.name, 16.0, Act::Open(What::Menu(Menu::Language)));
+                    s.alt = Act::Language(next_hkl);
+                    s.tip = Some(cur.name.clone());
+                }
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            let pinned_tray: Vec<usize> = st
+                .cfg
+                .bar
+                .tray_pins
+                .iter()
+                .filter_map(|key| st.tray.iter().position(|t| !t.hidden && !t.of_windows() && t.image.is_some() && t.key == *key))
+                .collect();
+            if !pinned_tray.is_empty() {
+                f.gap(2.0);
+                f.add(1.0, |ui, r| ui.p.fill(rect(r.x, r.cy() - 8.0, 1.0, 16.0), 0.0, c.line));
+                f.gap(4.0);
+                for idx in pinned_tray {
+                    let t = &st.tray[idx];
+                    let tip = if t.tip.is_empty() { tr("App in the background").to_string() } else { t.tip.replace(['\r', '\n'], " ") };
+                    f.add(30.0, |ui, r| {
+                        let q = r.center(28.0, 32.0);
+                        let s = ui.spot(q, &tip, 11.0, Act::Tray(idx));
+                        s.alt = Act::TrayMenu(idx);
+                        s.tip = Some(tip.clone());
+                        ui.picture(&IconRef::File(format!("tray:{idx}")), q.center(18.0, 18.0));
+                    });
+                }
+            }
             f.gap(6.0);
             return;
         }
@@ -437,16 +479,17 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - ICON / 2.0, r.cy() - ICON / 2.0 - 1.0, ICON, ICON);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
+            let count = t.windows.len();
             let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
+                Some(b) => Drawn::Icon(b, 1.0, count),
+                None => Drawn::Letter(name, count),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
+            if count > 0 {
                 let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
+                    if count > 1 { 18.0 } else { 16.0 }
+                } else if count > 1 {
+                    11.0
                 } else {
                     4.0
                 };

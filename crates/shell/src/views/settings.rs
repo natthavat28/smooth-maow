@@ -6,7 +6,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
-use smooth_core::release::Version;
+use smooth_core::release::{latest_changelog, Note, Version, REPO};
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -159,6 +159,15 @@ impl List<'_, '_, '_> {
             self.ui.para(s, rect(r.x + 4.0, r.y + 4.0, w, h), 12.5, self.ui.c.dim);
         }
     }
+    fn bullet(&mut self, s: &str) {
+        let w = self.a.w - 24.0;
+        let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1.ceil();
+        let r = self.a.cut_top(h + 8.0);
+        if !self.dry {
+            self.ui.p.circle(r.x + 10.0, r.y + 10.0, 2.3, self.ui.c.accent);
+            self.ui.para(s, rect(r.x + 20.0, r.y + 2.0, w, h), 12.5, self.ui.c.text);
+        }
+    }
 }
 
 macro_rules! picks {
@@ -243,11 +252,45 @@ fn rows(l: &mut List, p: Page) {
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             l.section(tr("Apps"));
+            l.toggle(tr("Show keyboard language"), tr("Display current input language (ENG / THA) on the status island"), cfg.bar.language, |c| c.bar.language ^= true);
+            l.pick(
+                tr("Click stacked app"),
+                tr("When an app has more than one window open"),
+                picks!(cfg.bar.stack_click, bar.stack_click; tr("Show windows") => StackClick::Preview, tr("Cycle") => StackClick::Cycle),
+            );
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Rc::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
+            }
+            l.section(tr("Hot tray icons"));
+            l.note(tr("Pin background tray icons (such as EarTrumpet) directly onto the status island. You can also Shift + right-click any tray icon."));
+            let mut active_keys = std::collections::HashSet::new();
+            for t in st.tray.iter().filter(|i| !i.hidden && !i.of_windows() && i.image.is_some()) {
+                if !active_keys.insert(t.key.clone()) {
+                    continue;
+                }
+                let on = cfg.bar.tray_pins.contains(&t.key);
+                let name = if t.tip.is_empty() {
+                    smooth_platform::util::process_path(smooth_platform::tray::owner_pid(t))
+                        .map(|p| smooth_platform::util::file_stem(&p))
+                        .unwrap_or_else(|| tr("App in the background").to_string())
+                } else {
+                    t.tip.lines().next().unwrap_or(&t.tip).trim().to_string()
+                };
+                let key = t.key.clone();
+                l.switch(&name, if on { tr("Pinned to status island") } else { tr("In quick settings") }, on, Act::TrayPin(key));
+            }
+            for key in &cfg.bar.tray_pins {
+                if active_keys.contains(key) {
+                    continue;
+                }
+                let label = key
+                    .strip_prefix("exe:")
+                    .and_then(|s| s.rsplit_once(':').map(|(p, _)| smooth_platform::util::file_stem(p)))
+                    .unwrap_or_else(|| key.clone());
+                l.button(&label, tr("Pinned (not running)"), tr("Unpin"), Act::TrayPin(key.clone()));
             }
         }
         Page::Home => {
@@ -427,6 +470,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(smooth_core::APP);
             let u = &st.update;
             let title = format!("{} {}", tr("Version"), Version::own());
+            let build_info = format!("Build {} · {}", env!("SMOOTH_BUILD_COMMIT"), env!("SMOOTH_BUILD_TIME"));
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
@@ -434,9 +478,21 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
-                (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
+                (Stage::Rest, None) => l.button(&title, &build_info, tr("Look for a new one"), Act::LookForUpdate),
             }
+            l.button(REPO, &build_info, tr("GitHub"), Act::Url(format!("https://github.com/{REPO}")));
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if let Some((ver, items)) = latest_changelog(include_str!("../../../../CHANGELOG.md")) {
+                l.section(&format!("{} {ver}", tr("Release notes")));
+                for item in items {
+                    match item {
+                        Note::Head(h) => l.section(&h),
+                        Note::Item(t) => l.bullet(&t),
+                        Note::Text(t) => l.note(&t),
+                    }
+                }
+            }
+            l.section(tr("Licence"));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }

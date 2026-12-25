@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## 0.4.2
+
+### New
+
+- Movable Pill: the central pill/notification island can now be dragged and rearranged anywhere along the bar just like other islands.
+- Hot Tray Icons on Status Island: pin background tray icons (such as EarTrumpet) directly onto the status island from Settings → Bar or by Shift + right-clicking any tray icon.
+- Keyboard Language Bar: displays your active input language (e.g. ENG / THA) on the status island; click to pick a language or right-click to cycle immediately.
+- Enhanced Stack Windows: grouped apps with multiple open windows show a count badge on their icon, open the live window stack preview immediately on click (configurable under Settings → Bar), and include quick New Window and Close All buttons in the stack header.
+- Task Manager shortcut: Memory and Processor detail popups now include a quick button to open Task Manager.
+- Upgraded About page: tracks current version, build commit/time, and latest release notes directly inside Settings → About.
+
 ## 0.4.1
 
 ### Fixed

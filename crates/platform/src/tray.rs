@@ -18,6 +18,8 @@ pub struct Icon {
     pub hwnd: isize,
     pub uid: u32,
     guid: u128,
+    /// Stable identity across restarts (`guid:...`, `exe:...`, or `tip:...`).
+    pub key: String,
     pub tip: String,
     pub image: Option<std::sync::Arc<Pixels>>,
     pub hidden: bool,
@@ -90,8 +92,23 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
+fn make_key(guid: u128, hwnd: isize, uid: u32, tip: &str, exe: impl Fn(isize) -> Option<String>) -> String {
+    if guid != 0 {
+        return format!("guid:{guid:032x}");
+    }
+    if hwnd != 0 {
+        if let Some(p) = exe(hwnd).filter(|p| !p.is_empty()) {
+            return format!("exe:{}:{uid}", p.to_lowercase());
+        }
+    }
+    if !tip.is_empty() {
+        return format!("tip:{}", tip.trim().to_lowercase());
+    }
+    format!("uid:{hwnd}:{uid}")
+}
+
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>) -> Option<bool> {
+fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, exe: impl Fn(isize) -> Option<String>) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
     let at = list.iter().position(|i| if by_guid { i.guid == r.guid } else { i.hwnd == r.hwnd && i.uid == r.uid });
     match r.what {
@@ -108,7 +125,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
                 return None;
             }
             let i = at.unwrap_or_else(|| {
-                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, tip: String::new(), image: None, hidden: false, callback: 0, version: 0 });
+                list.push(Icon { hwnd: r.hwnd, uid: r.uid, guid: if by_guid { r.guid } else { 0 }, key: String::new(), tip: String::new(), image: None, hidden: false, callback: 0, version: 0 });
                 list.len() - 1
             });
             let before = list[i].clone();
@@ -133,6 +150,9 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
                 o.hidden = r.state & NIS_HIDDEN.0 != 0;
+            }
+            if o.key.is_empty() || o.key.starts_with("uid:") || (o.key.starts_with("tip:") && (o.guid != 0 || o.hwnd != 0)) {
+                o.key = make_key(o.guid, o.hwnd, o.uid, &o.tip, exe);
             }
             Some(before != list[i] || at.is_none())
         }
@@ -196,7 +216,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut events = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _))) {
+                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |h| {
+                        let mut pid = 0;
+                        GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
+                        crate::util::process_path(pid)
+                    }) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
@@ -375,10 +399,11 @@ mod tests {
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, |_| Some(r"C:\Apps\EarTrumpet.exe".into()));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
+        assert_eq!(l[0].key, r"exe:c:\apps\eartrumpet.exe:7");
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
@@ -396,10 +421,11 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, |_| None);
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
         assert_eq!((l.len(), l[0].hwnd, l[0].hidden), (1, 67296, false));
+        assert!(l[0].key.starts_with("guid:"));
     }
     #[test]
     fn rubbish_is_refused() {

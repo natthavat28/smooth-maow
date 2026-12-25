@@ -49,6 +49,10 @@ choice!(Units { Celsius, Fahrenheit });
 choice!(Lang { Auto, En, Pl });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(
+    /// What clicking an app with multiple open windows does.
+    StackClick { Preview, Cycle }
+);
 
 impl Size {
     pub fn factor(self) -> f32 {
@@ -172,6 +176,12 @@ pub struct Bar {
     pub hidden_apps: Vec<String>,
     pub icons: BTreeMap<String, String>,
     pub start_pins: Option<Vec<String>>,
+    /// Tray icon keys pinned directly onto the Status island.
+    pub tray_pins: Vec<String>,
+    /// Show the keyboard input language indicator on the Status island.
+    pub language: bool,
+    /// What clicking a grouped app icon with multiple windows does.
+    pub stack_click: StackClick,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -295,6 +305,9 @@ impl Default for Bar {
             hidden_apps: vec![],
             icons: BTreeMap::new(),
             start_pins: None,
+            tray_pins: vec![],
+            language: true,
+            stack_click: StackClick::Preview,
         }
     }
 }

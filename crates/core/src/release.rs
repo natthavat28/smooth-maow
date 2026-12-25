@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "fursonek/smooth";
+pub const REPO: &str = "natthavat28/smooth-maow";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -76,7 +76,7 @@ pub fn read(json: &str) -> Option<Release> {
 }
 
 /// The Markdown of a release as plain lines.
-fn notes(md: &str) -> Vec<Note> {
+pub fn notes(md: &str) -> Vec<Note> {
     let mut v: Vec<Note> = vec![];
     // Whether the next line still belongs to the last one.
     let mut on = false;
@@ -149,18 +149,40 @@ impl Memory {
     }
 }
 
+/// Extract the latest `## <version>` entry from a CHANGELOG.md file.
+pub fn latest_changelog(md: &str) -> Option<(String, Vec<Note>)> {
+    let mut ver: Option<String> = None;
+    let mut body = String::new();
+    for line in md.lines() {
+        if let Some(rest) = line.strip_prefix("## ") {
+            if ver.is_some() {
+                break;
+            }
+            let v = rest.trim();
+            if !v.is_empty() {
+                ver = Some(v.to_string());
+            }
+        } else if ver.is_some() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    let ver = ver?;
+    Some((ver, notes(&body)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
-            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/fursonek/smooth/releases/tag/v0.3.0",
+            "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": format!("https://github.com/{REPO}/releases/tag/v0.3.0"),
             "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
             "assets": [{
                 "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "url": "https://api.github.com/repos/fursonek/smooth/releases/assets/1",
-                "browser_download_url": "https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe",
+                "url": format!("https://api.github.com/repos/{REPO}/releases/assets/1"),
+                "browser_download_url": format!("https://github.com/{REPO}/releases/download/v0.3.0/smooth.exe"),
             }],
         });
         change(&mut v);

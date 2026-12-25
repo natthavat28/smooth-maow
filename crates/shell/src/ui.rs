@@ -133,9 +133,9 @@ pub struct Sprite {
 }
 #[derive(Clone)]
 pub enum Drawn {
-    Icon(Rc<Bitmap>, f32),
+    Icon(Rc<Bitmap>, f32, usize),
     /// Name to take a letter from while there is no icon.
-    Letter(String),
+    Letter(String, usize),
     Dot(Color),
     /// The mark of Start.
     Mark,
@@ -143,8 +143,8 @@ pub enum Drawn {
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
-            (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
-            (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
+            (Drawn::Icon(a, x, ca), Drawn::Icon(b, y, cb)) => Rc::ptr_eq(a, b) && x == y && ca == cb,
+            (Drawn::Letter(a, ca), Drawn::Letter(b, cb)) => a == b && ca == cb,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
             _ => false,
@@ -386,10 +386,28 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+fn draw_count_badge(p: &Painter, c: &Palette, count: usize, r: Rect) {
+    if count <= 1 {
+        return;
+    }
+    let label = if count > 9 { "9+".to_string() } else { count.to_string() };
+    let h = 12.5;
+    let w = if count > 9 { 16.5 } else { 12.5 };
+    let b = rect(r.right() - w, r.y, w, h);
+    p.fill(b, h / 2.0, c.accent);
+    p.text(&label, b, Ui::style(8.5, 700, c.on_accent, Align::Center));
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
-        Drawn::Icon(b, o) => p.image_fit(b, r, *o),
-        Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Icon(b, o, count) => {
+            p.image_fit(b, r, *o);
+            draw_count_badge(p, c, *count, r);
+        }
+        Drawn::Letter(n, count) => {
+            letter(p, c, n, r);
+            draw_count_badge(p, c, *count, r);
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {
