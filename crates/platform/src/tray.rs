@@ -4,7 +4,7 @@ use crate::image::{self, Pixels};
 use crate::util::{hwnd, id, text};
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -146,6 +146,7 @@ struct Host {
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
@@ -160,6 +161,25 @@ fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 const RAISE: usize = 1;
+const TASKBAND: PCWSTR = w!("TaskbandHWND");
+
+/// Mirror Explorer's `TaskbandHWND` property onto our `Shell_TrayWnd`, so Windows'
+/// `ITaskbarList::HrInit()` finds the real taskband instead of failing with `E_NOTIMPL`.
+fn sync_taskband(h: HWND) {
+    let band = explorer().map(|e| unsafe { GetPropW(e, TASKBAND) }).filter(|p| !p.is_invalid() && unsafe { IsWindow(Some(HWND(p.0))).as_bool() });
+    unsafe {
+        let current = GetPropW(h, TASKBAND);
+        match band {
+            Some(p) if p != current => {
+                let _ = SetPropW(h, TASKBAND, Some(p));
+            }
+            None if !current.is_invalid() => {
+                let _ = RemovePropW(h, TASKBAND);
+            }
+            _ => {}
+        }
+    }
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -199,6 +219,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
+                sync_taskband(h);
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let n = host.icons.len();
@@ -215,7 +236,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let _ = RemovePropW(h, TASKBAND);
                 PostQuitMessage(0);
+                LRESULT(0)
+            }
+            _ if m != 0 && m == TASKBAR_CREATED.load(Relaxed) => {
+                sync_taskband(h);
                 LRESULT(0)
             }
             // Everything else that programs ask of the taskbar goes to the real one.
@@ -240,10 +266,13 @@ pub fn start(post: Post<Event>) {
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        sync_taskband(h);
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        let created = RegisterWindowMessageW(w!("TaskbarCreated"));
+        TASKBAR_CREATED.store(created, Relaxed);
+        let _ = SendNotifyMessageW(HWND_BROADCAST, created, WPARAM(0), LPARAM(0));
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -377,5 +406,21 @@ mod tests {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[1; 40]), None);
         assert!(parse(&wire(ADD, 1, 0, "a")[..40]).is_some_and(|r| r.tip.is_empty()));
+    }
+    #[test]
+    fn sync_taskband_mirrors_explorer_property() {
+        let Some(exp) = explorer() else { return };
+        let expected = unsafe { GetPropW(exp, TASKBAND) };
+        if expected.is_invalid() {
+            return;
+        }
+        unsafe {
+            let h = CreateWindowExW(Default::default(), w!("Static"), None, WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap();
+            assert!(GetPropW(h, TASKBAND).is_invalid());
+            sync_taskband(h);
+            assert_eq!(GetPropW(h, TASKBAND), expected);
+            let _ = RemovePropW(h, TASKBAND);
+            let _ = DestroyWindow(h);
+        }
     }
 }
